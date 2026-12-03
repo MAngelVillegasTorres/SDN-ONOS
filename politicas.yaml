@@ -1,0 +1,72 @@
+# ============================================================================
+# Contrato NetOps-as-Code (GitOps) - SDN con ONOS 2.7.0 y OpenFlow 1.3
+# Arquitectura: Defensa Activa (MTD) y Cuarentena Automatica
+# ============================================================================
+
+version: "1.0"
+
+red:
+  switch_id: "of:0000000000000001"
+  servidor_critico:
+    ip_real: "10.0.0.10"
+    mac: "00:00:00:00:00:10"
+    puerto_ovs: 1
+    puerto_tcp: 80
+  hosts:
+    h2:
+      ip: "10.0.0.1"
+      mac: "00:00:00:00:00:01"
+      puerto_ovs: 2
+      rol: "cliente_legitimo"
+    h3:
+      ip: "10.0.0.2"
+      mac: "00:00:00:00:00:02"
+      puerto_ovs: 3
+      rol: "host_atacante_prueba"
+
+mtd:
+  mtd_defensa_activa: true
+  intervalo_rotacion_seg: 45
+  pool_vips:
+    - "10.0.0.100"
+    - "10.0.0.101"
+    - "10.0.0.102"
+
+seguridad_cuarentena:
+  habilitado: true
+  intervalo_monitoreo_seg: 3
+  umbral_pps: 50
+  umbral_toques_vip_caducada: 3
+  liberar_cuarentena: []
+
+politicas_acceso:
+  - id: "allow-h2-vip-http"
+    origen: "10.0.0.1"
+    destino: "VIP_ACTIVA"
+    protocolo: "TCP"
+    puerto_destino: 80
+    accion: "ALLOW"
+    descripcion: "Cliente legitimo h2 autorizado a HTTP del servidor critico via VIP"
+
+  - id: "allow-h2-vip-icmp"
+    origen: "10.0.0.1"
+    destino: "VIP_ACTIVA"
+    protocolo: "ICMP"
+    accion: "ALLOW"
+    descripcion: "Permitir ping desde h2 hacia la VIP activa"
+
+  - id: "allow-h3-vip-http"
+    origen: "10.0.0.2"
+    destino: "VIP_ACTIVA"
+    protocolo: "TCP"
+    puerto_destino: 80
+    accion: "ALLOW"
+    descripcion: "Host h3 con acceso HTTP inicial (hasta ser bloqueado por IPS o GitOps)"
+
+  - id: "allow-h2-h3-icmp"
+    origen: "10.0.0.1"
+    destino: "10.0.0.2"
+    protocolo: "ICMP"
+    bidireccional: true
+    accion: "ALLOW"
+    descripcion: "Comunicacion ICMP permitida entre hosts internos h2 y h3"

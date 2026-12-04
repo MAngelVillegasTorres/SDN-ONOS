@@ -37,7 +37,7 @@ seguridad_cuarentena:
   intervalo_monitoreo_seg: 3
   umbral_pps: 50
   umbral_toques_vip_caducada: 3
-  liberar_cuarentena: ["10.0.0.2"]
+  liberar_cuarentena: []
 
 politicas_acceso:
   - id: "allow-h2-vip-http"
@@ -68,5 +68,5 @@ politicas_acceso:
     destino: "10.0.0.2"
     protocolo: "ICMP"
     bidireccional: true
-    accion: "DROP"
+    accion: "ALLOW"
     descripcion: "Comunicacion ICMP permitida entre hosts internos h2 y h3"

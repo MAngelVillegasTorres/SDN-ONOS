@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+app/.env
+runtime_state.json
+*.tmp
+*.pcap
+*.pcapng
+*.pdf
+5773777d-*.png

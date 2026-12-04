@@ -20,7 +20,7 @@ st.set_page_config(
 
 STATE_FILE = Path(__file__).resolve().parent / "runtime_state.json"
 
-st.title("🛡️ Centro de Comando SDN: NetOps-as-Code, MTD y Cuarentena Automática")
+st.title("Centro de Comando SDN")
 st.caption("Plano de Control: ONOS 2.7.0 | Plano de Datos: Mininet + OVS (OpenFlow 1.3)")
 
 if not STATE_FILE.exists():

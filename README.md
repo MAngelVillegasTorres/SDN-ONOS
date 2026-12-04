@@ -1,4 +1,4 @@
-# 🛡️ NetOps-as-Code con Defensa Activa (MTD) y Cuarentena Automática
+# NetOps-as-Code con Defensa Activa (MTD) y Cuarentena Automática
 
 **Curso:** Redes y Comunicaciones — Tema 12: SDN con ONOS y OpenFlow 1.3  
 **Controlador SDN:** ONOS 2.7.0 (Docker) | **Plano de Datos:** Mininet + Open vSwitch (OpenFlow 1.3)

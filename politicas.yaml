@@ -68,5 +68,5 @@ politicas_acceso:
     destino: "10.0.0.2"
     protocolo: "ICMP"
     bidireccional: true
-    accion: "ALLOW"
+    accion: "DROP"
     descripcion: "Comunicacion ICMP permitida entre hosts internos h2 y h3"

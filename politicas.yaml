@@ -44,7 +44,7 @@ seguridad_cuarentena:
   intervalo_monitoreo_seg: 3
   umbral_pps: 50
   umbral_toques_vip_caducada: 3
-  liberar_cuarentena: []
+  liberar_cuarentena: ["10.0.0.1", "10.0.0.2"]
 
 politicas_acceso:
   - id: "allow-h2-vip-http"

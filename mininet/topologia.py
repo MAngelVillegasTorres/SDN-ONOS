@@ -14,8 +14,12 @@ import json
 import os
 import shlex
 import shutil
+import subprocess
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 from mininet.cli import CLI
 from mininet.log import info, setLogLevel
@@ -80,6 +84,101 @@ def detectar_navegador() -> str:
         if shutil.which(binario):
             return binario
     return ""
+
+
+def iniciar_puente_visor_web(net: Mininet, puerto: int = 8502) -> ThreadingHTTPServer:
+    """
+    Servidor puente local (127.0.0.1:8502) para que el Dashboard Streamlit (en Windows/Ubuntu)
+    pueda ejecutar peticiones HTTP reales desde h2 o h3 pasando por DNS (h4) + OVS (s1) + h1,
+    sin cache DNS del navegador y sin interferir con el prompt mininet>.
+    """
+
+    class ProxyHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args) -> None:
+            return  # Silencioso para no ensuciar el prompt mininet>
+
+        def do_GET(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path != "/proxy":
+                self.send_response(404)
+                self.end_headers()
+                return
+
+            qs = parse_qs(parsed.query)
+            host_name = (qs.get("host", ["h2"])[0] or "h2").strip()
+            url = (qs.get("url", [f"http://{DEFAULT_DOMAIN}"])[0] or f"http://{DEFAULT_DOMAIN}").strip()
+
+            if host_name not in ("h2", "h3") or host_name not in net:
+                payload = {"ok": False, "error": f"Host no permitido: {host_name}"}
+            elif not url.startswith("http://"):
+                payload = {"ok": False, "error": "Solo se permiten URLs http://"}
+            else:
+                host_node = net[host_name]
+                cmd = [
+                    "mnexec",
+                    "-a",
+                    str(host_node.pid),
+                    "curl",
+                    "-sS",
+                    "-m",
+                    "2",
+                    "-A",
+                    "Mozilla/5.0 SDN-Portal-Viewer",
+                    "-w",
+                    "\n__HTTP_CODE__:%{http_code}\n__REMOTE_IP__:%{remote_ip}",
+                    url,
+                ]
+                try:
+                    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=4)
+                    out = proc.stdout or ""
+                    http_code = 0
+                    remote_ip = ""
+                    html = out
+                    marker = "\n__HTTP_CODE__:"
+                    if marker in out:
+                        html, tail = out.rsplit(marker, 1)
+                        for linea in ("__HTTP_CODE__:" + tail).splitlines():
+                            if linea.startswith("__HTTP_CODE__:"):
+                                try:
+                                    http_code = int(linea.split(":", 1)[1].strip())
+                                except ValueError:
+                                    http_code = 0
+                            elif linea.startswith("__REMOTE_IP__:"):
+                                remote_ip = linea.split(":", 1)[1].strip()
+
+                    ok = proc.returncode == 0 and http_code == 200
+                    payload = {
+                        "ok": ok,
+                        "host": host_name,
+                        "url": url,
+                        "resolved_ip": remote_ip,
+                        "http_code": http_code,
+                        "html": html if ok else "",
+                        "error": "" if ok else (proc.stderr.strip() or f"Timeout o bloqueo SDN (HTTP {http_code})"),
+                    }
+                except Exception as exc:
+                    payload = {
+                        "ok": False,
+                        "host": host_name,
+                        "url": url,
+                        "resolved_ip": "",
+                        "http_code": 0,
+                        "html": "",
+                        "error": str(exc),
+                    }
+
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", puerto), ProxyHandler)
+    hilo = threading.Thread(target=server.serve_forever, daemon=True)
+    hilo.start()
+    return server
 
 
 class SDNCLI(CLI):
@@ -214,6 +313,9 @@ def iniciar_topologia() -> None:
     dns_script = SCRIPT_DIR / "dns_server.py"
     info(f"*** Iniciando Servidor DNS Dinamico en h4 ({DNS_IP}:53)...\n")
     h4.cmd(f"python3 {shlex.quote(str(dns_script))} > /tmp/h4_dns.log 2>&1 &")
+
+    # Levantar puente local para visor web en Streamlit (127.0.0.1:8502)
+    puente_web = iniciar_puente_visor_web(net, puerto=8502)
     time.sleep(1)
 
     info("\n============================================================\n")
@@ -232,7 +334,9 @@ def iniciar_topologia() -> None:
 
     SDNCLI(net)
 
-    info("*** Deteniendo servicios (Web h1, DNS h4) y red Mininet...\n")
+    info("*** Deteniendo servicios (Web h1, DNS h4, Puente Visor) y red Mininet...\n")
+    puente_web.shutdown()
+    puente_web.server_close()
     h1.cmd("pkill -f 'web_server.py' || true")
     h4.cmd("pkill -f 'dns_server.py' || true")
     net.stop()

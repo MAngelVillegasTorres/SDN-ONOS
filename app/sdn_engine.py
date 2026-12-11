@@ -638,8 +638,13 @@ class SDNEngine:
                 continue
 
             # 1. Evaluar toques a VIPs caducadas / IP real oculta en ventana movil de 15s
+            #    (con 6s de gracia justo tras una rotacion MTD para paquetes en vuelo)
+            en_gracia_rotacion = (
+                self.mtd_rotations_count > 0
+                and (ahora - self.last_mtd_rotation_ts) < 6.0
+            )
             dq = self.canary_events[src_ip]
-            if delta_canary_por_host.get(src_ip, 0) > 0:
+            if not en_gracia_rotacion and delta_canary_por_host.get(src_ip, 0) > 0:
                 dq.append((ahora, delta_canary_por_host[src_ip]))
             while dq and (ahora - dq[0][0]) > ventana_canary_seg:
                 dq.popleft()

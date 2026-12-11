@@ -177,7 +177,7 @@ def _render_html(client_ip: str, host_header: str, req_num: int, ahora: str, mtd
         <div class="controls">
           <span id="statusMsg">Conectado al servidor crítico</span>
           <button onclick="consultarEstado()">Verificar conexión</button>
-          <button class="secondary" id="btnAuto" onclick="toggleAuto()">Auto-refresco: ON (5s)</button>
+          <button class="secondary" id="btnAuto" onclick="toggleAuto()">Auto-refresco: OFF</button>
         </div>
       </div>
       <table>
@@ -219,7 +219,7 @@ def _render_html(client_ip: str, host_header: str, req_num: int, ahora: str, mtd
   </div>
 
   <script>
-    let autoRefresh = true;
+    let autoRefresh = false;
     let timer = null;
 
     async function consultarEstado() {{
@@ -260,8 +260,6 @@ def _render_html(client_ip: str, host_header: str, req_num: int, ahora: str, mtd
       if (timer) clearInterval(timer);
       timer = setInterval(consultarEstado, 5000);
     }}
-
-    iniciarTimer();
   </script>
 </body>
 </html>

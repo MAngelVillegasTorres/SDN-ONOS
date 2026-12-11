@@ -23,10 +23,17 @@ red:
       mac: "00:00:00:00:00:02"
       puerto_ovs: 3
       rol: "host_atacante_prueba"
+    h4:
+      ip: "10.0.0.53"
+      mac: "00:00:00:00:00:53"
+      puerto_ovs: 4
+      rol: "servidor_dns_dinamico"
 
 mtd:
   mtd_defensa_activa: true
   intervalo_rotacion_seg: 45
+  dominio_dns: "portal.corp.local"
+  dns_ttl_seg: 1
   pool_vips:
     - "10.0.0.100"
     - "10.0.0.101"
@@ -70,3 +77,21 @@ politicas_acceso:
     bidireccional: true
     accion: "DROP"
     descripcion: "Comunicacion ICMP permitida entre hosts internos h2 y h3"
+
+  - id: "allow-h2-dns-udp"
+    origen: "10.0.0.1"
+    destino: "10.0.0.53"
+    protocolo: "UDP"
+    puerto_destino: 53
+    bidireccional: true
+    accion: "ALLOW"
+    descripcion: "Permitir consultas DNS dinamicas desde cliente legitimo h2 hacia h4"
+
+  - id: "allow-h3-dns-udp"
+    origen: "10.0.0.2"
+    destino: "10.0.0.53"
+    protocolo: "UDP"
+    puerto_destino: 53
+    bidireccional: true
+    accion: "ALLOW"
+    descripcion: "Permitir consultas DNS desde h3 (bloqueado automaticamente si entra en cuarentena)"

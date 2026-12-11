@@ -15,7 +15,9 @@ sudo apt-get install -y \
     python3-pip \
     python3-venv \
     nmap \
-    hping3
+    hping3 \
+    dnsutils \
+    epiphany-browser
 
 echo "============================================================"
 echo " [2/6] Instalando Mininet y Open vSwitch..."

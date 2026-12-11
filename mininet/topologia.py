@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
 """
 Topologia SDN para ONOS 2.7.0 + OpenFlow 1.3
-Proyecto: NetOps-as-Code con Defensa Activa (MTD) y Cuarentena Automatica
+Proyecto: NetOps-as-Code con Defensa Activa (MTD), DNS Dinamico y Cuarentena Automatica
 
 Puertos deterministas en s1 (of:0000000000000001):
-  - Puerto 1 -> h1 (10.0.0.10, MAC 00:00:00:00:00:10) : Servidor Critico HTTP (IP oculta)
+  - Puerto 1 -> h1 (10.0.0.10, MAC 00:00:00:00:00:10) : Servidor Critico Web (IP oculta)
   - Puerto 2 -> h2 (10.0.0.1,  MAC 00:00:00:00:00:01) : Cliente Legitimo
   - Puerto 3 -> h3 (10.0.0.2,  MAC 00:00:00:00:00:02) : Host Atacante (nmap / hping3)
+  - Puerto 4 -> h4 (10.0.0.53, MAC 00:00:00:00:00:53) : Servidor DNS Dinamico (UDP/53)
 """
 
+import json
 import os
+import shlex
+import shutil
 import time
-from mininet.net import Mininet
-from mininet.node import RemoteController, OVSSwitch
+from pathlib import Path
+
 from mininet.cli import CLI
-from mininet.log import setLogLevel, info
+from mininet.log import info, setLogLevel
+from mininet.net import Mininet
+from mininet.node import OVSSwitch, RemoteController
 
 VIP_POOL = [
     "10.0.0.100",
@@ -24,30 +30,129 @@ VIP_POOL = [
     "10.0.0.104",
 ]
 SERVER_MAC = "00:00:00:00:00:10"
+DNS_IP = "10.0.0.53"
+DNS_MAC = "00:00:00:00:00:53"
+DEFAULT_DOMAIN = "portal.corp.local"
+DNS_STATE_FILE = Path("/tmp/sdn_mtd_dns.json")
+DNS_STUB_DIR = Path("/tmp/sdn_dns_stub")
+SCRIPT_DIR = Path(__file__).resolve().parent
 
 
-def preparar_pagina_servidor() -> str:
-    web_dir = "/tmp/h1_servidor_critico"
-    os.makedirs(web_dir, exist_ok=True)
-    index_path = os.path.join(web_dir, "index.html")
-    with open(index_path, "w", encoding="utf-8") as f:
-        f.write(
-            "<!DOCTYPE html>\n"
-            "<html lang='es'>\n"
-            "<head><meta charset='utf-8'><title>Servidor Critico SDN</title></head>\n"
-            "<body>\n"
-            "  <h1>[OK] SERVIDOR CRITICO CORPORATIVO (h1)</h1>\n"
-            "  <p>Acceso autorizado mediante VIP dinamica (MTD + OpenFlow 1.3).</p>\n"
-            "  <p>IP real interna oculta detras de ONOS 2.7.0.</p>\n"
-            "</body>\n"
-            "</html>\n"
+def preparar_archivos_dns() -> None:
+    """Prepara el resolv.conf aislado para h2/h3 y el estado inicial del DNS MTD."""
+    DNS_STUB_DIR.mkdir(parents=True, exist_ok=True)
+    resolv_content = (
+        f"# DNS interno SDN MTD (aislado solo para hosts Mininet)\n"
+        f"nameserver {DNS_IP}\n"
+        f"options timeout:1 attempts:2\n"
+    )
+    (DNS_STUB_DIR / "resolv.conf").write_text(resolv_content, encoding="utf-8")
+    (DNS_STUB_DIR / "stub-resolv.conf").write_text(resolv_content, encoding="utf-8")
+
+    if not DNS_STATE_FILE.exists():
+        DNS_STATE_FILE.write_text(
+            json.dumps(
+                {
+                    "domain": DEFAULT_DOMAIN,
+                    "active_vip": VIP_POOL[0],
+                    "ttl": 1,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
         )
-    return web_dir
 
 
-def iniciar_topologia():
+def configurar_resolv_host(host) -> None:
+    """
+    Asegura que el host Mininet resuelva via 10.0.0.53 sin modificar el host Ubuntu.
+    En Ubuntu 22.04 /etc/resolv.conf es symlink a /run/systemd/resolve/stub-resolv.conf
+    (ya aislado por privateDirs). Si fuera un archivo regular, aplicamos mount --bind
+    dentro del mount namespace privado del host.
+    """
+    if not os.path.islink("/etc/resolv.conf"):
+        host.cmd(f"mount --bind {DNS_STUB_DIR / 'resolv.conf'} /etc/resolv.conf")
+
+
+def detectar_navegador() -> str:
+    """Busca un navegador grafico instalado en la VM Ubuntu."""
+    for binario in ("epiphany-browser", "epiphany", "falkon", "firefox", "chromium-browser", "chromium", "google-chrome"):
+        if shutil.which(binario):
+            return binario
+    return ""
+
+
+class SDNCLI(CLI):
+    """CLI de Mininet extendida con comando rapido para abrir el portal web visual."""
+
+    def do_abrir_web(self, line: str) -> None:
+        """
+        Abre un navegador grafico dentro de h2 (o el host indicado) apuntando al portal corporativo.
+        Uso:
+          abrir_web
+          abrir_web h2 http://portal.corp.local
+          abrir_web h3 http://portal.corp.local
+        """
+        args = shlex.split(line) if line.strip() else []
+        host_name = args[0] if len(args) >= 1 else "h2"
+        url = args[1] if len(args) >= 2 else f"http://{DEFAULT_DOMAIN}"
+
+        if host_name not in self.mn:
+            info(f"*** Error: Host '{host_name}' no existe en la topologia.\n")
+            return
+
+        navegador = detectar_navegador()
+        if not navegador:
+            info(
+                "*** No se encontro navegador grafico (epiphany-browser / firefox / chromium).\n"
+                "    Instala uno con: sudo apt-get install -y epiphany-browser\n"
+                f"    Mientras tanto puedes probar con: {host_name} curl -s http://{DEFAULT_DOMAIN}\n"
+            )
+            return
+
+        display = os.environ.get("DISPLAY", ":0")
+        sudo_user = os.environ.get("SUDO_USER", "")
+        xauth = os.environ.get("XAUTHORITY", "")
+        if not xauth and sudo_user:
+            cand = f"/home/{sudo_user}/.Xauthority"
+            if os.path.exists(cand):
+                xauth = cand
+
+        perfil_dir = f"/tmp/sdn_browser_{host_name}"
+        os.makedirs(perfil_dir, exist_ok=True)
+        if sudo_user:
+            os.system(f"chown -R {shlex.quote(sudo_user)}:{shlex.quote(sudo_user)} {shlex.quote(perfil_dir)}")
+
+        if navegador == "firefox":
+            browser_cmd = f"firefox --no-remote --profile {shlex.quote(perfil_dir)} {shlex.quote(url)}"
+        elif navegador in ("epiphany-browser", "epiphany"):
+            browser_cmd = f"{navegador} --profile={shlex.quote(perfil_dir)} {shlex.quote(url)}"
+        elif navegador in ("chromium-browser", "chromium", "google-chrome"):
+            browser_cmd = (
+                f"{navegador} --no-sandbox --user-data-dir={shlex.quote(perfil_dir)} "
+                f"--disable-gpu {shlex.quote(url)}"
+            )
+        else:
+            browser_cmd = f"{navegador} {shlex.quote(url)}"
+
+        env_prefix = f"DISPLAY={shlex.quote(display)}"
+        if xauth:
+            env_prefix += f" XAUTHORITY={shlex.quote(xauth)}"
+
+        host = self.mn[host_name]
+        if sudo_user:
+            full_cmd = f"su -s /bin/bash {shlex.quote(sudo_user)} -c {shlex.quote(env_prefix + ' ' + browser_cmd)} >/tmp/browser_{host_name}.log 2>&1 &"
+        else:
+            full_cmd = f"{env_prefix} {browser_cmd} >/tmp/browser_{host_name}.log 2>&1 &"
+
+        host.cmd(full_cmd)
+        info(f"*** Abriendo {navegador} dentro de {host_name} -> {url}\n")
+
+
+def iniciar_topologia() -> None:
     info("*** Limpiando restos previos de Mininet si existen...\n")
     os.system("mn -c > /dev/null 2>&1")
+    preparar_archivos_dns()
 
     net = Mininet(
         controller=None,
@@ -57,7 +162,7 @@ def iniciar_topologia():
     )
 
     info("*** Agregando controlador remoto ONOS (127.0.0.1:6653)...\n")
-    c0 = net.addController(
+    net.addController(
         "c0",
         controller=RemoteController,
         ip="127.0.0.1",
@@ -71,15 +176,20 @@ def iniciar_topologia():
         protocols="OpenFlow13",
     )
 
-    info("*** Creando hosts h1 (Servidor), h2 (Cliente), h3 (Atacante)...\n")
+    # Directorios privados para aislar la resolucion DNS de h2 y h3 sin tocar Ubuntu
+    dns_private_dirs = [("/run/systemd/resolve", str(DNS_STUB_DIR))]
+
+    info("*** Creando hosts h1 (Web), h2 (Cliente), h3 (Atacante), h4 (DNS)...\n")
     h1 = net.addHost("h1", ip="10.0.0.10/24", mac=SERVER_MAC)
-    h2 = net.addHost("h2", ip="10.0.0.1/24", mac="00:00:00:00:00:01")
-    h3 = net.addHost("h3", ip="10.0.0.2/24", mac="00:00:00:00:00:02")
+    h2 = net.addHost("h2", ip="10.0.0.1/24", mac="00:00:00:00:00:01", privateDirs=dns_private_dirs)
+    h3 = net.addHost("h3", ip="10.0.0.2/24", mac="00:00:00:00:00:02", privateDirs=dns_private_dirs)
+    h4 = net.addHost("h4", ip=f"{DNS_IP}/24", mac=DNS_MAC)
 
     info("*** Conectando enlaces con puertos OpenFlow fijos en s1...\n")
     net.addLink(s1, h1, port1=1, port2=0)
     net.addLink(s1, h2, port1=2, port2=0)
     net.addLink(s1, h3, port1=3, port2=0)
+    net.addLink(s1, h4, port1=4, port2=0)
 
     info("*** Iniciando red y configurando tablas ARP estaticas...\n")
     net.start()
@@ -88,33 +198,43 @@ def iniciar_topologia():
     # Forzar OpenFlow 1.3 explicitamente en OVS
     s1.cmd("ovs-vsctl set Bridge s1 protocols=OpenFlow13")
 
-    # Pre-cargar entradas ARP estaticas para las VIPs del MTD en h2 y h3
-    info("*** Pre-cargando ARP estatico del pool de IPs Virtuales (MTD)...\n")
+    # Configurar resolv.conf aislado y ARP estatico del pool de VIPs en h2 y h3
+    info("*** Configurando DNS aislado (10.0.0.53) y ARP estatico de VIPs en h2 y h3...\n")
     for client in (h2, h3):
+        configurar_resolv_host(client)
         for vip in VIP_POOL:
             client.cmd(f"arp -s {vip} {SERVER_MAC}")
 
-    # Levantar servidor HTTP en h1 (puerto 80)
-    web_dir = preparar_pagina_servidor()
-    info("*** Iniciando servidor HTTP critico en h1:80...\n")
-    h1.cmd(f"python3 -m http.server 80 --directory {web_dir} > /tmp/h1_http.log 2>&1 &")
+    # Levantar Portal Web Corporativo en h1 (puerto 80)
+    web_script = SCRIPT_DIR / "web_server.py"
+    info("*** Iniciando Portal Web Corporativo en h1:80...\n")
+    h1.cmd(f"python3 {shlex.quote(str(web_script))} > /tmp/h1_http.log 2>&1 &")
+
+    # Levantar Servidor DNS Dinamico en h4 (puerto UDP 53)
+    dns_script = SCRIPT_DIR / "dns_server.py"
+    info(f"*** Iniciando Servidor DNS Dinamico en h4 ({DNS_IP}:53)...\n")
+    h4.cmd(f"python3 {shlex.quote(str(dns_script))} > /tmp/h4_dns.log 2>&1 &")
     time.sleep(1)
 
     info("\n============================================================\n")
     info(" TOPOLOGIA ACTIVA Y CONECTADA A ONOS 2.7.0\n")
     info("  - s1 : of:0000000000000001 (OpenFlow 1.3)\n")
-    info("  - h1 : 10.0.0.10 (Puerto 1) -> HTTP Server en :80\n")
-    info("  - h2 : 10.0.0.1  (Puerto 2) -> Cliente Legitimo\n")
-    info("  - h3 : 10.0.0.2  (Puerto 3) -> Host Atacante\n")
+    info("  - h1 : 10.0.0.10 (Puerto 1) -> Portal Web Corporativo :80\n")
+    info("  - h2 : 10.0.0.1  (Puerto 2) -> Cliente Legitimo (DNS -> 10.0.0.53)\n")
+    info("  - h3 : 10.0.0.2  (Puerto 3) -> Host Atacante    (DNS -> 10.0.0.53)\n")
+    info(f"  - h4 : {DNS_IP} (Puerto 4) -> Servidor DNS Dinamico ({DEFAULT_DOMAIN})\n")
     info(f"  - Pool VIPs ARP listas: {', '.join(VIP_POOL[:3])}...\n")
     info("============================================================\n")
-    info("NOTA: En modo Zero-Trust (sin fwd), el ping directo a 10.0.0.10\n")
-    info("      DEBE FALLAR hasta que el motor NetOps/MTD inyecte flujos.\n\n")
+    info("COMANDOS RAPIDOS EN MININET:\n")
+    info(f"  - Portal visual en navegador : abrir_web\n")
+    info(f"  - Prueba por dominio (curl)  : h2 curl -s http://{DEFAULT_DOMAIN}\n")
+    info(f"  - Consultar DNS en vivo      : h2 getent hosts {DEFAULT_DOMAIN}\n\n")
 
-    CLI(net)
+    SDNCLI(net)
 
-    info("*** Deteniendo servidor HTTP y red Mininet...\n")
-    h1.cmd("pkill -f 'http.server 80' || true")
+    info("*** Deteniendo servicios (Web h1, DNS h4) y red Mininet...\n")
+    h1.cmd("pkill -f 'web_server.py' || true")
+    h4.cmd("pkill -f 'dns_server.py' || true")
     net.stop()
 
 

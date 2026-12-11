@@ -144,6 +144,7 @@ class SDNEngine:
             else base_dir / "politicas.yaml",
         )
         self.state_path = base_dir / "runtime_state.json"
+        self.dns_state_path = Path(os.getenv("SDN_DNS_STATE_FILE", "/tmp/sdn_mtd_dns.json"))
 
         # Estado interno
         self.running = True
@@ -224,18 +225,51 @@ class SDNEngine:
                 }
         return mapa
 
+    def _ips_infraestructura(self) -> Set[str]:
+        """IPs de servidores de infraestructura (web h1, DNS h4) excluidos de cuarentena/canarios."""
+        infra: Set[str] = set()
+        srv_ip = self.policy.get("red", {}).get("servidor_critico", {}).get("ip_real")
+        if srv_ip:
+            infra.add(srv_ip)
+        for datos in self.policy.get("red", {}).get("hosts", {}).values():
+            rol = str(datos.get("rol", "")).lower()
+            if rol in ("servidor_dns_dinamico", "infraestructura") and datos.get("ip"):
+                infra.add(str(datos["ip"]))
+        return infra
+
+    def actualizar_dns_dinamico(self) -> None:
+        """Publica la VIP activa al servidor DNS dinamico (h4) de forma atomica."""
+        mtd_cfg = self.policy.get("mtd", {})
+        dominio = str(mtd_cfg.get("dominio_dns", "portal.corp.local")).strip()
+        ttl = max(1, int(mtd_cfg.get("dns_ttl_seg", 1)))
+        payload = {
+            "domain": dominio,
+            "active_vip": self.active_vip,
+            "ttl": ttl,
+            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        try:
+            self.dns_state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_dns = self.dns_state_path.with_suffix(".tmp")
+            tmp_dns.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            tmp_dns.replace(self.dns_state_path)
+        except Exception as exc:
+            self.registrar_evento("DNS-WARN", f"No se pudo actualizar estado DNS en {self.dns_state_path}: {exc}")
+
     @staticmethod
-    def _criterios_protocolo(regla: Dict[str, Any]) -> List[Dict[str, Any]]:
+    def _criterios_protocolo(regla: Dict[str, Any], invertir_puerto: bool = False) -> List[Dict[str, Any]]:
         proto = str(regla.get("protocolo", "ANY")).upper()
         criterios: List[Dict[str, Any]] = []
         if proto == "TCP":
             criterios.append({"type": "IP_PROTO", "protocol": 6})
             if regla.get("puerto_destino"):
-                criterios.append({"type": "TCP_DST", "tcpPort": int(regla["puerto_destino"])})
+                tipo_puerto = "TCP_SRC" if invertir_puerto else "TCP_DST"
+                criterios.append({"type": tipo_puerto, "tcpPort": int(regla["puerto_destino"])})
         elif proto == "UDP":
             criterios.append({"type": "IP_PROTO", "protocol": 17})
             if regla.get("puerto_destino"):
-                criterios.append({"type": "UDP_DST", "udpPort": int(regla["puerto_destino"])})
+                tipo_puerto = "UDP_SRC" if invertir_puerto else "UDP_DST"
+                criterios.append({"type": tipo_puerto, "udpPort": int(regla["puerto_destino"])})
         elif proto == "ICMP":
             criterios.append({"type": "IP_PROTO", "protocol": 1})
         return criterios
@@ -246,12 +280,12 @@ class SDNEngine:
     def aplicar_politicas_gitops(self) -> None:
         switch_id = self.policy["red"]["switch_id"]
         hosts_ip = self._mapa_hosts_por_ip()
-        servidor_ip = self.policy["red"]["servidor_critico"]["ip_real"]
+        infra_ips = self._ips_infraestructura()
 
         # 1. Reglas base Zero-Trust por host (permiten medir PPS de cualquier puerto/protocolo)
         flujos_telemetria: List[Dict[str, Any]] = []
         for ip, info_host in hosts_ip.items():
-            if ip == servidor_ip:
+            if ip in infra_ips:
                 continue
             flujos_telemetria.append(
                 crear_regla_base(
@@ -317,7 +351,7 @@ class SDNEngine:
                         {"type": "ETH_TYPE", "ethType": "0x0800"},
                         {"type": "IPV4_SRC", "ip": f"{destino}/32"},
                         {"type": "IPV4_DST", "ip": f"{origen}/32"},
-                    ] + self._criterios_protocolo(regla)
+                    ] + self._criterios_protocolo(regla, invertir_puerto=True)
                     flujos_gitops.append(
                         crear_regla_base(
                             switch_id,
@@ -412,13 +446,15 @@ class SDNEngine:
         self.onos.eliminar_flujos_por_app(APP_MTD)
         time.sleep(0.25)
         self.onos.instalar_flujos(APP_MTD, flujos_mtd)
+        self.actualizar_dns_dinamico()
 
         # Reglas Trampa / Canary (Prioridad 25000): VIPs caducadas + IP real directa 10.0.0.10
+        infra_ips = self._ips_infraestructura()
         vips_inactivas = [v for v in pool_vips if v != self.active_vip]
         ips_trampa = vips_inactivas + [srv_ip]
         flujos_canary: List[Dict[str, Any]] = []
         for ip_cli in hosts_ip:
-            if ip_cli == srv_ip:
+            if ip_cli in infra_ips:
                 continue
             for ip_trampa in ips_trampa:
                 flujos_canary.append(
@@ -537,8 +573,8 @@ class SDNEngine:
         self.last_telemetry_ts = ahora
 
         switch_id = self.policy["red"]["switch_id"]
-        srv_ip = self.policy["red"]["servidor_critico"]["ip_real"]
-        hosts_conocidos = {ip for ip in self._mapa_hosts_por_ip() if ip != srv_ip}
+        infra_ips = self._ips_infraestructura()
+        hosts_conocidos = {ip for ip in self._mapa_hosts_por_ip() if ip not in infra_ips}
         liberar_ips = set(sec_cfg.get("liberar_cuarentena", []) or [])
 
         flujos = self.onos.obtener_flujos(switch_id)
@@ -563,7 +599,7 @@ class SDNEngine:
             if not src_cidr:
                 continue
             src_ip = src_cidr.split("/")[0]
-            if src_ip == srv_ip:
+            if src_ip in infra_ips:
                 continue
 
             if fid in self.prev_flow_packets:
@@ -714,7 +750,7 @@ class SDNEngine:
                 if not app_id.startswith("org.sdn."):
                     continue
                 criterios_txt = ", ".join(
-                    f"{c.get('type')}={c.get('ip') or c.get('tcpPort') or c.get('protocol') or c.get('port') or c.get('ethType')}"
+                    f"{c.get('type')}={c.get('ip') or c.get('tcpPort') or c.get('udpPort') or c.get('protocol') or c.get('port') or c.get('ethType')}"
                     for c in f.get("selector", {}).get("criteria", [])
                     if c.get("type") != "ETH_TYPE"
                 )
@@ -754,6 +790,8 @@ class SDNEngine:
             "mtd": {
                 "activo": mtd_activo,
                 "vip_activa": self.active_vip,
+                "dominio_dns": str(mtd_cfg.get("dominio_dns", "portal.corp.local")),
+                "dns_ttl_seg": max(1, int(mtd_cfg.get("dns_ttl_seg", 1))),
                 "pool_vips": mtd_cfg.get("pool_vips", []),
                 "intervalo_seg": intervalo_mtd,
                 "segundos_restantes": seg_restantes,

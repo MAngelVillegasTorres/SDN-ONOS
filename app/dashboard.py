@@ -48,10 +48,12 @@ cuarentena = sec.get("hosts_cuarentena", [])
 col1, col2, col3, col4 = st.columns(4)
 
 with col1:
+    dominio_dns = mtd.get("dominio_dns", "portal.corp.local")
+    dns_ttl = mtd.get("dns_ttl_seg", 1)
     st.metric(
-        label="🎯 IP Virtual Activa (MTD)",
+        label="🎯 IP Virtual Activa (MTD + DNS)",
         value=mtd.get("vip_activa", "-"),
-        delta=f"Servidor real oculto: {state.get('servidor_real_oculto', '10.0.0.10')}",
+        delta=f"DNS: {dominio_dns} (TTL {dns_ttl}s) | Real: {state.get('servidor_real_oculto', '10.0.0.10')}",
         delta_color="off",
     )
 
@@ -90,9 +92,10 @@ if mtd.get("activo", True):
     st.progress(
         progreso,
         text=(
+            f"DNS Activo: {mtd.get('dominio_dns', 'portal.corp.local')} → {mtd.get('vip_activa', '-')}  |  "
             f"Pool MTD: {', '.join(mtd.get('pool_vips', []))}  |  "
-            f"Rotando automáticamente en {restantes}s  |  "
-            f"Fuente GitOps: {gitops.get('fuente', '-')}"
+            f"Rotando en {restantes}s  |  "
+            f"GitOps: {gitops.get('fuente', '-')}"
         ),
     )
 

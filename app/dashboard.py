@@ -314,10 +314,12 @@ with tab_web:
             format_func=lambda x: "h2 · Cliente (10.0.0.1)" if x == "h2" else "h3 · Atacante (10.0.0.2)",
         )
     with c_url:
-        url_opciones = [
-            f"http://{dominio_dns}",
-            f"http://{state.get('servidor_real_oculto', '10.0.0.10')}",
-        ]
+        pool_vips = mtd.get("pool_vips", ["10.0.0.100", "10.0.0.101", "10.0.0.102"])
+        url_opciones = (
+            [f"http://{dominio_dns}"]
+            + [f"http://{vip}" for vip in pool_vips]
+            + [f"http://{state.get('servidor_real_oculto', '10.0.0.10')}"]
+        )
         url_sel = st.selectbox("Destino", options=url_opciones)
     with c_auto:
         es_consulta_segura_auto = host_sel == "h2" and url_sel == f"http://{dominio_dns}"

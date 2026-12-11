@@ -336,12 +336,16 @@ with tab_web:
         forzar_consulta = st.button("Consultar", use_container_width=True)
 
     cache_key = f"{host_sel}|{url_sel}"
+    vip_actual = mtd.get("vip_activa", "")
     ahora_ts = time.time()
     ultimo_ts = st.session_state.get("portal_last_ts", 0.0)
     ultima_key = st.session_state.get("portal_last_key", "")
+    ultima_vip = st.session_state.get("portal_last_vip", "")
+    cambio_vip = bool(vip_actual and ultima_vip and vip_actual != ultima_vip)
     debe_consultar = (
         forzar_consulta
         or ultima_key != cache_key
+        or cambio_vip
         or (es_consulta_segura_auto and auto_live and (ahora_ts - ultimo_ts) >= 4.0)
     )
 
@@ -350,6 +354,7 @@ with tab_web:
         st.session_state["portal_last_result"] = res_portal
         st.session_state["portal_last_ts"] = ahora_ts
         st.session_state["portal_last_key"] = cache_key
+        st.session_state["portal_last_vip"] = vip_actual
     else:
         res_portal = st.session_state.get("portal_last_result")
 

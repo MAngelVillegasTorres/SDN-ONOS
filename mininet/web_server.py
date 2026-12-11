@@ -176,7 +176,7 @@ def _render_html(client_ip: str, host_header: str, req_num: int, ahora: str, mtd
         <h2>Operaciones Críticas en Tiempo Real</h2>
         <div class="controls">
           <span id="statusMsg">Conectado al servidor crítico</span>
-          <button onclick="consultarEstado()">Verificar conexión</button>
+          <button id="btnCheck" onclick="consultarEstado()">Verificar conexión</button>
           <button class="secondary" id="btnAuto" onclick="toggleAuto()">Auto-refresco: OFF</button>
         </div>
       </div>
@@ -259,6 +259,17 @@ def _render_html(client_ip: str, host_header: str, req_num: int, ahora: str, mtd
     function iniciarTimer() {{
       if (timer) clearInterval(timer);
       timer = setInterval(consultarEstado, 5000);
+    }}
+
+    // Si se renderiza embebido dentro del Dashboard Streamlit, ocultar botones internos
+    // (el refresco real se controla desde los botones superiores de Streamlit via h2/h3)
+    if (window.self !== window.top) {{
+      const b1 = document.getElementById("btnCheck");
+      const b2 = document.getElementById("btnAuto");
+      if (b1) b1.style.display = "none";
+      if (b2) b2.style.display = "none";
+      const msg = document.getElementById("statusMsg");
+      if (msg) msg.textContent = "Conectado en vivo via DNS Dinámico + OpenFlow 1.3";
     }}
   </script>
 </body>

@@ -364,6 +364,69 @@ with tab_web:
                 f'<div class="portal-bar-err"><strong>ACCESO DENEGADO / TIMEOUT</strong> · {host_sel} → {url_sel}</div>',
                 unsafe_allow_html=True,
             )
+            blocked_html = f"""<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      background: #090d16;
+      color: #f1f5f9;
+      min-height: 520px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }}
+    .box {{
+      width: 100%;
+      max-width: 520px;
+      background: #111827;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      border-radius: 14px;
+      padding: 36px 32px;
+      text-align: center;
+    }}
+    .icon {{
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: #f87171;
+      font-size: 24px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 16px;
+    }}
+    h2 {{ font-size: 18px; font-weight: 700; color: #f8fafc; margin-bottom: 8px; }}
+    p {{ font-size: 13px; color: #94a3b8; margin-bottom: 18px; }}
+    .meta {{
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: #fca5a5;
+      background: rgba(239, 68, 68, 0.10);
+      border: 1px solid rgba(239, 68, 68, 0.25);
+      padding: 6px 12px;
+      border-radius: 8px;
+    }}
+  </style>
+</head>
+<body>
+  <div class="box">
+    <div class="icon">✕</div>
+    <h2>No se puede acceder a este sitio</h2>
+    <p>Conexión rechazada o agotada por política de seguridad SDN.</p>
+    <div class="meta">{host_sel} → {url_sel} · ERR_CONNECTION_TIMED_OUT</div>
+  </div>
+</body>
+</html>"""
+            components.html(blocked_html, height=560, scrolling=False)
 
 time.sleep(1.5)
 st.rerun()
